@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Quick check of the pure rules: node selftest.mjs. Needs Node only.
 import assert from "node:assert/strict";
-import { fit, hostProblem, leftovers, mergeMcp, overlaySvg, pageUrl, panelKey, placeBadges, planProblems, playwrightMcp, requestAllowed, writeRules } from "./lib.mjs";
+import { fit, hostProblem, isPrivate, leftovers, mergeMcp, overlaySvg, pageUrl, panelKey, placeBadges, planProblems, playwrightMcp, requestAllowed, writeRules } from "./lib.mjs";
 
 const plan = () => ({ title: "T", flows: [{ title: "F", slides: [{ id: "s", panels: [
   { system: "a", capture: { path: "/" }, marks: [{ n: 1, selector: "#x" }] }, { shot: "raw/b.png", marks: [{ n: 2, box: [0, 0, 1, 1] }] }], steps: [{ n: 1, text: "a" }, { n: 2, text: "b" }] }] }] });
@@ -42,6 +42,12 @@ const pw = (b) => playwrightMcp("linux", b);
 assert.deepEqual(mergeMcp({ mcpServers: { playwright: pw("chromium") } }, "playwright", pw("msedge")).config.mcpServers.playwright, pw("msedge"));
 const own = { mcpServers: { playwright: { ...pw("chromium"), args: [...pw("chromium").args, "--headless"] } } };
 assert.equal(mergeMcp(own, "playwright", pw("msedge")).changed, false);
+assert.deepEqual(leftovers("សុខដារ៉ា", ["សុខ\u200bដារ៉ា"]), ["សុខ\u200bដារ៉ា"]);
+assert.deepEqual(leftovers("Real\u200bPerson", ["Real Person"]), ["Real Person"]);
+assert.deepEqual(leftovers("SokDara", ["Sok"]), ["Sok"]);
+assert.deepEqual(["10.1.2.3", "172.20.0.1", "::1", "fd00::1", "::ffff:192.168.0.2", "172.32.0.1", "8.8.8.8", "2001:db8::1"].map(isPrivate), [true, true, true, true, true, false, false, false]);
+assert.deepEqual(leftovers("Major, 100 items", ["10"]), []);
+assert.deepEqual(leftovers("Hi Jo, 김철수님", ["Jo", "김철수"]), ["Jo", "김철수"]);
 assert.deepEqual(leftovers("Sok\nDara", ["SokDara"]), ["SokDara"]);
 assert.equal(playwrightMcp("win32", "msedge").command, "cmd");
 assert.match(hostProblem("g", { kind: "public", base: "https://a.test", confirmedTestHost: "a.test" }), /public site/);

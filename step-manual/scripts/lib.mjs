@@ -104,11 +104,22 @@ export function pageUrl(system, where) {
   return u.href;
 }
 
-/** Real values still readable on a page, compared without case or spacing. */
+/**
+ * Real values still readable on a page, compared without case, spacing or invisible characters.
+ * A short number must stand alone, so "10" is not found in "100". Letters match anywhere, because a missed name is worse than a stopped picture.
+ */
 export function leftovers(text, values) {
-  const plain = (s) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
-  const page = plain(text);
-  return [...new Set(values)].filter((v) => plain(v).length > 1 && page.includes(plain(v)));
+  const seen = (s) => s.normalize("NFKC").toLowerCase().replace(/\p{Cf}+/gu, "");
+  const plain = (s) => seen(s).replace(/\s+/g, "");
+  const page = plain(text), spaced = seen(text);
+  const found = (v) => /^[0-9]{2,3}$/.test(v) ? new RegExp(`(^|[^0-9])${[...v].join("\\s*")}($|[^0-9])`).test(spaced) : v.length > 1 && page.includes(v);
+  return [...new Set(values)].filter((v) => found(plain(v)));
+}
+
+/** True for an address inside a company or on this computer. */
+export function isPrivate(ip) {
+  const v4 = ip.replace(/^::ffff:/i, "");
+  return /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(v4) || /^(::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/i.test(ip);
 }
 
 /** What a picture depends on. When this changes, the old picture is out of date. */

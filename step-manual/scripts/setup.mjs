@@ -64,11 +64,14 @@ if (file && !missing) {
   if (existsSync(file)) {
     try { config = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "") || "{}"); }
     catch { console.error(`STOP  ${file} is not valid JSON; fix it first, it was not touched`); process.exit(1); }
+    const plainObject = (x) => x && typeof x === "object" && !Array.isArray(x);
+    if (!plainObject(config) || (config.mcpServers !== undefined && !plainObject(config.mcpServers))) { console.error(`STOP  ${file} does not hold a JSON object; fix it first, it was not touched`); process.exit(1); }
   }
   const merged = mergeMcp(config, "playwright", playwrightMcp(process.platform, browser));
   if (!merged.changed) ok(`${file} already has a playwright server`);
   else if (opt.check) bad(`${file} has no playwright server`);
   else { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(merged.config, null, 2)}\n`); ok(`${file}: playwright added. Restart the agent to load it`); }
 }
+if (file && missing) console.log(`...   ${file} not changed: fix the missing things first`);
 console.log(missing ? `${missing} thing(s) missing` : `READY in ${path.resolve(DIR)}`);
 process.exit(missing ? 1 : 0);

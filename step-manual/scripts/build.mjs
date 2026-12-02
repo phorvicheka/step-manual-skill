@@ -6,8 +6,10 @@ import path from "node:path";
 import { coverSvg, escapeHtml as h, fit, lines, overlaySvg, panelKey, toPixels } from "./lib.mjs";
 import { launchOptions, need, readPlan, stop } from "./work.mjs";
 
-// A stopped build must not leave an older file that looks new.
-for (const f of ["manual.html", "manual.pdf", "manual.docx", "slides.pptx"]) rmSync(path.join("out", f), { force: true });
+// A stopped build must leave no file, old or half made, that looks finished. Only a work folder is cleared.
+const clear = () => { if (existsSync("plan.json") && existsSync("config.json")) for (const f of ["manual.html", "manual.pdf", "manual.docx", "slides.pptx"]) rmSync(path.join("out", f), { force: true }); };
+try { clear(); } catch (e) { stop(`close the open file and run again: ${e.message}`, 1); }
+process.on("exit", (code) => { if (code) try { clear(); } catch { console.error("STOP  close the files in out/ and run again: they are not finished"); } });
 const { plan, config } = readPlan();
 const sharp = need("sharp"), PptxGenJS = need("pptxgenjs"), { chromium } = need("playwright");
 const FONT = plan.font ?? "Leelawadee UI"; // on Windows 10 and 11, and it has Khmer letters

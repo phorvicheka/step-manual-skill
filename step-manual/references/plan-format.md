@@ -40,7 +40,7 @@ Any text is either `"one text"` or one text per language: `{ "km": "...", "en": 
 | `hide` | Covered with a solid grey box: selectors with `capture`, boxes with `shot`. |
 | `deck` | `false` keeps the page in the PDF only. Default `true`. |
 | `confirmedTestHost` | Copy the host here only after the user said it is a test system. |
-| `replace` | With `capture` only: `[{ "selector": ".name", "text": "Sok Test" }]` swaps real text for fake text. The picture is refused while a real value still shows on the page. The check cannot read pictures, canvas or a closed `<template shadowrootmode>`, so open every image. |
+| `replace` | With `capture` only: `[{ "selector": ".name", "text": "Sok Test" }]` swaps real text for fake text. The picture is refused while a real value still shows on the page. Select only the private part: every piece of the old text is checked, labels too. The check cannot read pictures, canvas, text drawn by CSS, a one-letter value or a closed `<template shadowrootmode>`, so open every image. |
 | `problems` | Write them from the app's real error messages. |
 
 A selector must match exactly one thing. Saves, WebSockets and web workers are blocked, and a page may not leave its confirmed host.

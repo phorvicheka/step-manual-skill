@@ -5,7 +5,8 @@
 // Exit: 0 all saved, 1 a shot failed, 2 stopped before starting.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { coverSvg, hostProblem, leftovers, pageUrl, panelKey, requestAllowed, writeRules } from "./lib.mjs";
+import { lookup } from "node:dns/promises";
+import { coverSvg, hostProblem, isPrivate, leftovers, pageUrl, panelKey, requestAllowed, writeRules } from "./lib.mjs";
 import { launchOptions, need, readConfig, readPlan, stop } from "./work.mjs";
 
 const { chromium } = need("playwright");
@@ -71,13 +72,20 @@ for (const { slide, i, p } of picked) {
   });
   const blocked = new Set();
   try {
+    // Page loads are answered by this script, so the browser cannot see that a private test host may use other private servers.
+    const host = new URL(origin).hostname.replace(/^\[|\]$/g, "");
+    const inside = system.kind === "test" && await lookup(host, { all: true }).then((all) => all.length > 0 && all.every((a) => isPrivate(a.address)), () => false);
+    if (inside) for (const name of ["local-network-access", "local-network", "loopback-network"]) await context.grantPermissions([name], { origin }).catch(() => {});
     const rules = writeRules(system);
     const escaped = new Set(), stopped = new WeakSet();
     await context.route("**/*", async (route) => {
       const r = route.request();
-      const leaves = r.isNavigationRequest() && !r.frame().parentFrame() && new URL(r.url()).origin !== origin;
+      // A new window has no frame yet, so it counts as a page of its own.
+      let inner = false;
+      try { inner = !!r.frame().parentFrame(); } catch { /* new window */ }
+      const leaves = r.isNavigationRequest() && !inner && new URL(r.url()).origin !== origin;
       if (!leaves && requestAllowed(r.method(), r.url(), rules)) {
-        if (!r.isNavigationRequest() || r.frame().parentFrame()) return route.continue();
+        if (!r.isNavigationRequest() || inner) return route.continue();
         // The browser follows redirects without asking here, so page loads take one hop at a time.
         const res = await route.fetch({ maxRedirects: 0 }).catch(() => null);
         if (!res) return route.abort();
@@ -99,10 +107,12 @@ for (const { slide, i, p } of picked) {
     await context.routeWebSocket(/.*/, (ws) => { blocked.add(`WebSocket ${new URL(ws.url()).pathname}`); ws.close(); });
     // A closed shadow root would hide its text from the privacy check, so every one is made open.
     await context.addInitScript(() => { const attach = Element.prototype.attachShadow; Element.prototype.attachShadow = function (o) { return attach.call(this, { ...o, mode: "open" }); }; });
-    await context.addInitScript(() => { for (const n of ["Worker", "SharedWorker"]) Object.defineProperty(window, n, { value: function () { throw new DOMException("blocked", "SecurityError"); } }); });
+    await context.exposeFunction("stepManualBlocked", (n) => { if (n === "Worker" || n === "SharedWorker") blocked.add(n); });
+    await context.addInitScript(() => { for (const n of ["Worker", "SharedWorker"]) Object.defineProperty(window, n, { value: function () { window.stepManualBlocked?.(n); throw new DOMException("blocked", "SecurityError"); } }); });
     const onHost = () => { if (new URL(page.url()).origin !== origin) throw new Error(`left the confirmed host (now ${new URL(page.url()).host}): for a sign-in page run "capture.mjs login ${p.system}"`); };
     context.setDefaultTimeout(15000);
     const page = await context.newPage();
+    page.on("requestfailed", (r) => { if (!stopped.has(r) && !/ERR_ABORTED/.test(r.failure()?.errorText ?? "")) blocked.add(`not loaded ${new URL(r.url()).host} ${r.failure()?.errorText ?? ""}`.trim()); });
     let status = 0;
     page.on("response", (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) status = r.status(); });
     const res = await page.goto(pageUrl(system, p.capture.path), { waitUntil: "load" });
@@ -139,20 +149,26 @@ for (const { slide, i, p } of picked) {
         if (await e.evaluate((el) => [el, ...el.querySelectorAll("*")].some((x) => x.shadowRoot))) throw new Error(`replace "${r.selector}" holds a shadow root: select the text inside it`);
         real.push(...await e.evaluate((el, t) => {
           // Each piece of text is kept on its own, because one piece may show again elsewhere.
-          const old = [el.innerText, el.value, ...[...(el.options ?? [])].map((o) => o.label), el.label];
-          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          while (walker.nextNode()) old.push(walker.currentNode.data);
+          const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+          const old = [];
+          if (el.tagName === "SELECT") old.push(...[...el.options].filter((o) => o.value || o.selected || el.multiple || el.size > 1).map((o) => o.label));
+          else {
+            old.push(el.innerText, field ? el.value : null, el.tagName === "OPTION" ? el.label : null);
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) old.push(walker.currentNode.data);
+          }
           if (el.tagName === "OPTION") el.removeAttribute("label");
-          if (el.tagName === "SELECT") { el.replaceChildren(new Option(t, t)); } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") el.value = t; else el.textContent = t;
+          if (el.tagName === "SELECT") { el.replaceChildren(new Option(t, t, true, true)); } else if (field) el.value = t; else el.textContent = t;
           return old.filter((v) => typeof v === "string" && v.trim().length > 1);
-        }, r.text));
+        }, r.text).then((vs) => vs.map((v) => ({ v: v.trim(), from: r.selector }))));
         swapped.push({ e, text: r.text });
       }
     }
     const fakes = new Set((p.replace ?? []).map((r) => r.text));
-    const guarded = real.map((v) => v.trim()).filter((v) => !fakes.has(v));
+    const guarded = real.filter(({ v }) => !fakes.has(v));
+    const values = guarded.map(({ v }) => v);
     // A fake text that holds a real piece could hide a leak, so it is refused instead of ignored.
-    if ([...fakes].some((f) => leftovers(f, guarded).length)) throw new Error("a fake text still holds part of the real text: select only the private part");
+    if ([...fakes].some((f) => leftovers(f, values).length)) throw new Error("a fake text still holds part of the real text: select only the private part");
     const checkReal = async () => {
       if (!swapped.length) return;
       for (const { e, text } of swapped) {
@@ -172,8 +188,9 @@ for (const { slide, i, p } of picked) {
           walk(document);
           return out.join("\n");
         });
-        const left = leftovers(text, guarded);
-        if (left.length) throw new Error(`${left.length} replaced value(s) still show on the page: picture not saved`);
+        const left = leftovers(text, values);
+        const from = [...new Set(guarded.filter(({ v }) => left.includes(v)).map((x) => x.from))];
+        if (left.length) throw new Error(`text from replace ${from.map((s) => `"${s}"`).join(", ")} still shows on the page: picture not saved. Replace the other place too, or select only the private part`);
       }
     };
     const read = async () => {
@@ -216,9 +233,11 @@ for (const { slide, i, p } of picked) {
     delete found[label];
     rmSync(path.join("raw", `${label}.png`), { force: true });
     console.error(`FAIL  ${label}: ${String(e.message).split("\n")[0]}${blocked.size ? `  (blocked: ${[...blocked].join(", ")})` : ""}`);
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+    mkdirSync("raw", { recursive: true });
+    writeFileSync(marksFile, `${JSON.stringify(found, null, 2)}\n`);
+  }
 }
 await browser.close();
-mkdirSync("raw", { recursive: true });
-writeFileSync(marksFile, `${JSON.stringify(found, null, 2)}\n`);
 process.exit(failed ? 1 : 0);
